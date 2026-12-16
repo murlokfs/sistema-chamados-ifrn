@@ -4,9 +4,12 @@ import br.edu.ifrn.chamados.dto.*;
 import br.edu.ifrn.chamados.exception.DadosInvalidosException;
 import br.edu.ifrn.chamados.exception.RecursoNaoEncontradoException;
 import br.edu.ifrn.chamados.exception.RegraNegocioException;
+import br.edu.ifrn.chamados.mapper.ChamadoMapper;
+import br.edu.ifrn.chamados.mapper.InteracaoMapper;
 import br.edu.ifrn.chamados.model.*;
 import br.edu.ifrn.chamados.repository.ChamadoRepository;
 import br.edu.ifrn.chamados.repository.InteracaoRepository;
+import br.edu.ifrn.chamados.security.AcessoNegadoException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -19,6 +22,10 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Set;
 
+/**
+ * Regras de negócio dos chamados. Em toda ação, "logado" é o usuário do token JWT
+ * (vem do @AuthenticationPrincipal no controller), nunca um id enviado pelo cliente.
+ */
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -32,29 +39,40 @@ public class ChamadoService {
     private final InteracaoRepository interacaoRepository;
     private final UsuarioService usuarioService;
     private final CategoriaService categoriaService;
+    private final ChamadoMapper chamadoMapper;
+    private final InteracaoMapper interacaoMapper;
 
     @Transactional
-    public ChamadoResponse abrir(AbrirChamadoRequest dados) {
-        Usuario solicitante = usuarioService.buscarEntidade(dados.solicitanteId());
+    public ChamadoResponse abrir(AbrirChamadoRequest dados, Usuario logado) {
+        Usuario solicitante = usuarioService.buscarEntidade(logado.getId());
         if (solicitante.getTipo() != TipoUsuario.SOLICITANTE) {
-            throw new RegraNegocioException("Apenas solicitantes podem abrir chamados.");
+            throw new AcessoNegadoException("Apenas solicitantes podem abrir chamados.");
         }
         Categoria categoria = categoriaService.buscarEntidade(dados.categoriaId());
-        Chamado chamado = new Chamado();
-        chamado.setTitulo(dados.titulo().strip());
-        chamado.setDescricao(dados.descricao().strip());
-        chamado.setLocal(dados.local().strip());
-        chamado.setPrioridade(dados.prioridade() == null ? Prioridade.MEDIA : dados.prioridade());
+        Chamado chamado = chamadoMapper.toEntity(dados);
+        if (chamado.getPrioridade() == null) {
+            chamado.setPrioridade(Prioridade.MEDIA);
+        }
         chamado.setStatus(StatusChamado.ABERTO);
         chamado.setDataAbertura(OffsetDateTime.now(ZoneOffset.UTC));
         chamado.setSolicitante(solicitante);
         chamado.setCategoria(categoria);
-        return ChamadoResponse.de(chamadoRepository.save(chamado));
+        return chamadoMapper.toResponse(chamadoRepository.save(chamado));
     }
 
+    /**
+     * ADMIN vê todos os chamados. SOLICITANTE vê só os próprios. TECNICO vê só os do seu setor.
+     * O filtro do perfil substitui o que vier na URL, então ninguém "escapa" mudando o parâmetro.
+     */
     public PaginaResponse<ChamadoResumoResponse> listar(StatusChamado status, Prioridade prioridade,
             Long setorId, Long categoriaId, Long solicitanteId, Long tecnicoId,
-            LocalDate dataInicio, LocalDate dataFim, Pageable pageable) {
+            LocalDate dataInicio, LocalDate dataFim, Pageable pageable, Usuario logado) {
+        Usuario usuario = usuarioService.buscarEntidade(logado.getId());
+        switch (usuario.getTipo()) {
+            case SOLICITANTE -> solicitanteId = usuario.getId();
+            case TECNICO -> setorId = usuario.getSetor().getId();
+            case ADMIN -> { }
+        }
         pageable = Paginacao.validar(pageable, CAMPOS_ORDENACAO);
         if (dataInicio != null && dataFim != null && dataInicio.isAfter(dataFim)) {
             throw new DadosInvalidosException("dataInicio deve ser anterior ou igual a dataFim.");
@@ -64,93 +82,112 @@ public class ChamadoService {
         OffsetDateTime fim = dataFim == null ? OffsetDateTime.now(ZoneOffset.UTC)
                 : dataFim.plusDays(1).atStartOfDay(FUSO_CAMPUS).toOffsetDateTime();
         return PaginaResponse.de(chamadoRepository.filtrar(status, prioridade, setorId, categoriaId,
-                solicitanteId, tecnicoId, inicio, fim, dataFim == null, pageable).map(ChamadoResumoResponse::de));
+                solicitanteId, tecnicoId, inicio, fim, dataFim == null, pageable).map(chamadoMapper::toResumo));
     }
 
-    public ChamadoResponse buscar(Long id) {
+    public ChamadoResponse buscar(Long id, Usuario logado) {
         Chamado chamado = chamadoRepository.findById(id)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Chamado", id));
-        return ChamadoResponse.de(chamado);
+        verificarPodeVisualizar(chamado, usuarioService.buscarEntidade(logado.getId()));
+        return chamadoMapper.toResponse(chamado);
     }
 
     public PaginaResponse<ChamadoResumoResponse> listarPorUsuario(Long usuarioId, StatusChamado status, Pageable pageable) {
         Usuario usuario = usuarioService.buscarEntidade(usuarioId);
         pageable = Paginacao.validar(pageable, CAMPOS_ORDENACAO);
         Page<Chamado> pagina;
-        if (usuario.getTipo() == TipoUsuario.SOLICITANTE) {
-            pagina = status == null ? chamadoRepository.findBySolicitanteId(usuarioId, pageable)
-                    : chamadoRepository.findBySolicitanteIdAndStatus(usuarioId, status, pageable);
-        } else {
+        if (usuario.getTipo() == TipoUsuario.TECNICO) {
             pagina = status == null ? chamadoRepository.findByTecnicoId(usuarioId, pageable)
                     : chamadoRepository.findByTecnicoIdAndStatus(usuarioId, status, pageable);
+        } else {
+            pagina = status == null ? chamadoRepository.findBySolicitanteId(usuarioId, pageable)
+                    : chamadoRepository.findBySolicitanteIdAndStatus(usuarioId, status, pageable);
         }
-        return PaginaResponse.de(pagina.map(ChamadoResumoResponse::de));
+        return PaginaResponse.de(pagina.map(chamadoMapper::toResumo));
     }
 
+    /** Regra: o técnico só assume chamado ABERTO de uma categoria do seu setor. */
     @Transactional
-    public ChamadoResponse assumir(Long id, AssumirChamadoRequest dados) {
+    public ChamadoResponse assumir(Long id, Usuario logado) {
         Chamado chamado = buscarParaAtualizar(id);
+        Usuario tecnico = usuarioService.buscarEntidade(logado.getId());
+        if (!ehDoSetorDoChamado(tecnico, chamado)) {
+            throw new AcessoNegadoException("Você só pode assumir chamados do seu setor.");
+        }
         exigirStatus(chamado, StatusChamado.ABERTO);
-        Usuario tecnico = usuarioService.buscarEntidade(dados.tecnicoId());
-        if (tecnico.getTipo() != TipoUsuario.TECNICO) {
-            throw new RegraNegocioException("Apenas técnicos podem assumir chamados.");
-        }
-        if (!tecnico.getSetor().getId().equals(chamado.getCategoria().getSetor().getId())) {
-            throw new RegraNegocioException("O técnico deve pertencer ao setor responsável pela categoria.");
-        }
         chamado.setTecnico(tecnico);
         chamado.setStatus(StatusChamado.EM_ATENDIMENTO);
-        return ChamadoResponse.de(chamado);
+        return chamadoMapper.toResponse(chamado);
     }
 
+    /** Regra: só o técnico atribuído encerra, e a solução é obrigatória. */
     @Transactional
-    public ChamadoResponse resolver(Long id, ResolverChamadoRequest dados) {
+    public ChamadoResponse resolver(Long id, ResolverChamadoRequest dados, Usuario logado) {
         Chamado chamado = buscarParaAtualizar(id);
-        exigirStatus(chamado, StatusChamado.EM_ATENDIMENTO);
-        Usuario tecnico = usuarioService.buscarEntidade(dados.tecnicoId());
-        if (!chamado.getTecnico().getId().equals(tecnico.getId())) {
-            throw new RegraNegocioException("Somente o técnico atribuído pode resolver o chamado.");
+        Usuario tecnico = usuarioService.buscarEntidade(logado.getId());
+        if (!ehDoSetorDoChamado(tecnico, chamado)) {
+            throw new AcessoNegadoException("Você só pode encerrar chamados do seu setor.");
         }
-        if (dados.solucao() == null || dados.solucao().isBlank()) {
-            throw new RegraNegocioException("Informe a solução para resolver o chamado.");
+        exigirStatus(chamado, StatusChamado.EM_ATENDIMENTO);
+        if (!chamado.getTecnico().getId().equals(tecnico.getId())) {
+            throw new AcessoNegadoException("Somente o técnico atribuído pode encerrar o chamado.");
         }
         chamado.setSolucao(dados.solucao().strip());
         chamado.setStatus(StatusChamado.RESOLVIDO);
         chamado.setDataFechamento(OffsetDateTime.now(ZoneOffset.UTC));
-        return ChamadoResponse.de(chamado);
+        return chamadoMapper.toResponse(chamado);
     }
 
+    /** Regra: só o próprio solicitante cancela, e apenas enquanto o chamado está ABERTO. */
     @Transactional
-    public ChamadoResponse cancelar(Long id, CancelarChamadoRequest dados) {
+    public ChamadoResponse cancelar(Long id, Usuario logado) {
         Chamado chamado = buscarParaAtualizar(id);
-        exigirStatus(chamado, StatusChamado.ABERTO);
-        Usuario solicitante = usuarioService.buscarEntidade(dados.solicitanteId());
-        if (!chamado.getSolicitante().getId().equals(solicitante.getId())) {
-            throw new RegraNegocioException("Somente o próprio solicitante pode cancelar o chamado.");
+        if (!chamado.getSolicitante().getId().equals(logado.getId())) {
+            throw new AcessoNegadoException("Somente o próprio solicitante pode cancelar o chamado.");
         }
+        exigirStatus(chamado, StatusChamado.ABERTO);
         chamado.setStatus(StatusChamado.CANCELADO);
         chamado.setDataFechamento(OffsetDateTime.now(ZoneOffset.UTC));
-        return ChamadoResponse.de(chamado);
+        return chamadoMapper.toResponse(chamado);
     }
 
+    /** Regra: só o solicitante dono e o técnico atribuído registram interações. */
     @Transactional
-    public InteracaoResponse interagir(Long id, InteracaoRequest dados) {
+    public InteracaoResponse interagir(Long id, InteracaoRequest dados, Usuario logado) {
         Chamado chamado = buscarParaAtualizar(id);
-        if (chamado.getStatus() == StatusChamado.RESOLVIDO || chamado.getStatus() == StatusChamado.CANCELADO) {
-            throw new RegraNegocioException("Chamados encerrados não aceitam novas interações.");
-        }
-        Usuario autor = usuarioService.buscarEntidade(dados.autorId());
+        Usuario autor = usuarioService.buscarEntidade(logado.getId());
         boolean ehSolicitante = chamado.getSolicitante().getId().equals(autor.getId());
         boolean ehTecnico = chamado.getTecnico() != null && chamado.getTecnico().getId().equals(autor.getId());
         if (!ehSolicitante && !ehTecnico) {
-            throw new RegraNegocioException("Apenas o solicitante e o técnico atribuído podem registrar interações.");
+            throw new AcessoNegadoException("Apenas o solicitante e o técnico atribuído podem registrar interações.");
         }
-        Interacao interacao = new Interacao();
+        if (chamado.getStatus() == StatusChamado.RESOLVIDO || chamado.getStatus() == StatusChamado.CANCELADO) {
+            throw new RegraNegocioException("Chamados encerrados não aceitam novas interações.");
+        }
+        Interacao interacao = interacaoMapper.toEntity(dados);
+        interacao.setTexto(dados.texto().strip());
         interacao.setChamado(chamado);
         interacao.setAutor(autor);
-        interacao.setTexto(dados.texto().strip());
         interacao.setDataHora(OffsetDateTime.now(ZoneOffset.UTC));
-        return InteracaoResponse.de(interacaoRepository.save(interacao));
+        return interacaoMapper.toResponse(interacaoRepository.save(interacao));
+    }
+
+    private void verificarPodeVisualizar(Chamado chamado, Usuario usuario) {
+        boolean pode = switch (usuario.getTipo()) {
+            case ADMIN -> true;
+            case SOLICITANTE -> chamado.getSolicitante().getId().equals(usuario.getId());
+            case TECNICO -> ehDoSetorDoChamado(usuario, chamado);
+        };
+        if (!pode) {
+            throw new AcessoNegadoException("Você não tem permissão para ver este chamado.");
+        }
+    }
+
+    // O setor do chamado é o setor da sua categoria.
+    private boolean ehDoSetorDoChamado(Usuario usuario, Chamado chamado) {
+        return usuario.getTipo() == TipoUsuario.TECNICO
+                && usuario.getSetor() != null
+                && usuario.getSetor().getId().equals(chamado.getCategoria().getSetor().getId());
     }
 
     private Chamado buscarParaAtualizar(Long id) {
