@@ -8,6 +8,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -17,6 +21,9 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+import br.edu.ifrn.chamados.security.AcessoNegadoException;
+import br.edu.ifrn.chamados.security.JwtAuthenticationFilter;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -39,6 +46,30 @@ public class TratadorDeExcecoes {
     @ExceptionHandler(DadosInvalidosException.class)
     public ResponseEntity<ErroResponse> dadosInvalidos(DadosInvalidosException ex, HttpServletRequest request) {
         return resposta(HttpStatus.BAD_REQUEST, ex.getMessage(), request);
+    }
+
+    // 401: não autenticado (sem token, token inválido/expirado, senha errada no login).
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<ErroResponse> naoAutenticado(AuthenticationException ex, HttpServletRequest request) {
+        String mensagem;
+        if (ex instanceof BadCredentialsException) {
+            mensagem = "Email ou senha inválidos.";
+        } else if (ex instanceof DisabledException) {
+            mensagem = "Usuário desativado.";
+        } else if (request.getAttribute(JwtAuthenticationFilter.ATRIBUTO_MOTIVO) != null) {
+            mensagem = request.getAttribute(JwtAuthenticationFilter.ATRIBUTO_MOTIVO).toString();
+        } else {
+            mensagem = "Autenticação necessária. Envie o cabeçalho Authorization: Bearer <token>.";
+        }
+        return resposta(HttpStatus.UNAUTHORIZED, mensagem, request);
+    }
+
+    // 403: autenticado, mas sem permissão (perfil errado ou não é dono do recurso).
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ErroResponse> acessoNegado(AccessDeniedException ex, HttpServletRequest request) {
+        String mensagem = ex instanceof AcessoNegadoException ? ex.getMessage()
+                : "Você não tem permissão para acessar este recurso.";
+        return resposta(HttpStatus.FORBIDDEN, mensagem, request);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

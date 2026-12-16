@@ -23,11 +23,17 @@ services:
       DB_URL: jdbc:postgresql://banco:5432/${DB_NAME:-chamados}
       DB_USERNAME: ${DB_USERNAME:-chamados}
       DB_PASSWORD: ${DB_PASSWORD:-chamados_local}
+      # Segurança: chave de assinatura do JWT (mínimo 32 caracteres) e validade do token.
+      JWT_SECRET: ${JWT_SECRET:-troque-esta-chave-de-desenvolvimento-com-32-caracteres-ou-mais}
+      JWT_EXPIRACAO_MINUTOS: ${JWT_EXPIRACAO_MINUTOS:-120}
+      # ADMIN criado na primeira inicialização.
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@ifrn.edu.br}
+      ADMIN_SENHA: ${ADMIN_SENHA:-admin123}
     depends_on:
       banco:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/setores?size=1"]
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/actuator/health"]
       interval: 10s
       timeout: 5s
       retries: 10
