@@ -1,238 +1,236 @@
+# Coleção para o REST Client do VS Code (extensão "REST Client", de Huachao Mao).
+# Rode de cima para baixo: cada login guarda o token e as requisições seguintes o reutilizam.
+# Senha de todos os usuários de exemplo: senha123 | ADMIN: admin@ifrn.edu.br / admin123
+
 @baseUrl = http://localhost:8080
+@chamadoId = {{abrirChamado.response.body.id}}
 
-# Os IDs abaixo correspondem aos dados iniciais.
-@solicitanteId = 1
-@tecnicoId = 3
-# Após abrir um chamado, copie o ID da resposta para estas variáveis.
-@chamadoId = 1
-@chamadoCancelarId = 2
-# Para os exemplos de cadastro, ajuste os IDs com o retorno de cada POST.
-@setorNovoId = 3
-@categoriaNovaId = 5
-@usuarioNovoId = 5
+########## 1. AUTENTICAÇÃO ##########
 
-### Listar setores
-GET {{baseUrl}}/setores?nome=tecnologia&page=0&size=10&sort=nome,asc
-
-### Buscar setor
-GET {{baseUrl}}/setores/1
-
-### Criar setor (copie o ID para setorNovoId)
-POST {{baseUrl}}/setores
+### Registrar (público, cria sempre um SOLICITANTE)
+POST {{baseUrl}}/auth/registrar
 Content-Type: application/json
 
 {
-  "nome": "Biblioteca",
-  "sigla": "BIB"
+  "nome": "Aluno Novo",
+  "email": "aluno.novo@escolar.ifrn.edu.br",
+  "senha": "senha123",
+  "matricula": "20261099"
 }
 
-### Atualizar setor
-PUT {{baseUrl}}/setores/{{setorNovoId}}
+### Login do ADMIN
+# @name loginAdmin
+POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
-{
-  "nome": "Biblioteca do campus",
-  "sigla": "BIB"
-}
+{"email": "admin@ifrn.edu.br", "senha": "admin123"}
 
-### Categorias de um setor, com paginação e filtro
-GET {{baseUrl}}/setores/1/categorias?nome=rede&page=0&size=10&sort=nome,asc
-
-### Listar categorias
-GET {{baseUrl}}/categorias?nome=rede&setorId=1&page=0&size=10
-
-### Buscar categoria
-GET {{baseUrl}}/categorias/1
-
-### Criar categoria (copie o ID para categoriaNovaId)
-POST {{baseUrl}}/categorias
+### Login da SOLICITANTE Ana
+# @name loginAna
+POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
-{
-  "nome": "Consulta ao acervo",
-  "descricao": "Dúvidas e problemas no acesso ao catálogo.",
-  "setorId": {{setorNovoId}}
-}
+{"email": "ana.beatriz@escolar.ifrn.edu.br", "senha": "senha123"}
 
-### Atualizar categoria
-PUT {{baseUrl}}/categorias/{{categoriaNovaId}}
+### Login do TÉCNICO Marcos (COTIC)
+# @name loginMarcos
+POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
-{
-  "nome": "Catálogo da biblioteca",
-  "descricao": "Suporte ao acesso e à consulta do catálogo.",
-  "setorId": {{setorNovoId}}
-}
+{"email": "marcos.silva@ifrn.edu.br", "senha": "senha123"}
 
-### Excluir a categoria criada, antes de excluir seu setor
-DELETE {{baseUrl}}/categorias/{{categoriaNovaId}}
-
-### Excluir o setor criado, depois de excluir sua categoria
-DELETE {{baseUrl}}/setores/{{setorNovoId}}
-
-### Listar usuários
-GET {{baseUrl}}/usuarios?nome=marcos&tipo=TECNICO&setorId=1&page=0&size=10&sort=nome,asc
-
-### Buscar usuário
-GET {{baseUrl}}/usuarios/1
-
-### Criar solicitante (copie o ID para usuarioNovoId)
-POST {{baseUrl}}/usuarios
+### Login da TÉCNICA Juliana (MANUT) — usada no exemplo de 403
+# @name loginJuliana
+POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
-{
-  "nome": "Pedro Oliveira",
-  "email": "pedro.oliveira@escolar.ifrn.edu.br",
-  "matricula": "2026101003",
-  "tipo": "SOLICITANTE"
-}
+{"email": "juliana.costa@ifrn.edu.br", "senha": "senha123"}
 
-### Atualizar usuário
-PUT {{baseUrl}}/usuarios/{{usuarioNovoId}}
+### Login do SOLICITANTE Lucas — usado no exemplo de 403
+# @name loginLucas
+POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
-{
-  "nome": "Pedro Henrique Oliveira",
-  "email": "pedro.oliveira@escolar.ifrn.edu.br",
-  "matricula": "2026101003",
-  "tipo": "SOLICITANTE",
-  "setorId": null
-}
+{"email": "lucas.ferreira@escolar.ifrn.edu.br", "senha": "senha123"}
 
-### Abrir chamado (copie o ID para chamadoId)
+### Quem sou eu?
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{loginAna.response.body.token}}
+
+########## 2. FLUXO DO CHAMADO ##########
+
+### Solicitante abre chamado (o solicitante é o dono do token)
+# @name abrirChamado
 POST {{baseUrl}}/chamados
+Authorization: Bearer {{loginAna.response.body.token}}
 Content-Type: application/json
 
 {
   "titulo": "Wi-Fi do laboratório sem conexão",
-  "descricao": "A rede aparece, mas os computadores não conseguem acessar a internet.",
+  "descricao": "A rede aparece, mas os computadores não acessam a internet.",
   "local": "Laboratório de Informática 2",
-  "prioridade": "ALTA",
-  "solicitanteId": {{solicitanteId}},
-  "categoriaId": 1
+  "categoriaId": 1,
+  "prioridade": "ALTA"
 }
 
-### Listar chamados sem filtros
+### Solicitante lista só os próprios chamados
 GET {{baseUrl}}/chamados?page=0&size=10&sort=dataAbertura,desc
+Authorization: Bearer {{loginAna.response.body.token}}
 
-### Combinar filtros (execute enquanto o chamado ainda estiver ABERTO)
-GET {{baseUrl}}/chamados?status=ABERTO&setorId=1&prioridade=ALTA&categoriaId=1&solicitanteId={{solicitanteId}}&page=0&size=10&sort=dataAbertura,desc
-
-### Filtrar por período; ajuste as datas conforme os chamados criados
-GET {{baseUrl}}/chamados?dataInicio=2026-10-01&dataFim=2026-10-31&page=0&size=10
-
-### Detalhar chamado e histórico
-GET {{baseUrl}}/chamados/{{chamadoId}}
-
-### Chamados de um solicitante
-GET {{baseUrl}}/usuarios/{{solicitanteId}}/chamados?status=ABERTO&page=0&size=10&sort=dataAbertura,desc
-
-### Solicitante acrescenta detalhes antes do atendimento
-POST {{baseUrl}}/chamados/{{chamadoId}}/interacoes
-Content-Type: application/json
-
-{
-  "autorId": {{solicitanteId}},
-  "texto": "O problema começou na primeira aula e afeta todos os computadores."
-}
+### Técnico lista os chamados do seu setor
+GET {{baseUrl}}/chamados?status=ABERTO
+Authorization: Bearer {{loginMarcos.response.body.token}}
 
 ### Técnico assume o chamado
 PATCH {{baseUrl}}/chamados/{{chamadoId}}/assumir
-Content-Type: application/json
+Authorization: Bearer {{loginMarcos.response.body.token}}
 
-{
-  "tecnicoId": {{tecnicoId}}
-}
-
-### Chamados atribuídos a um técnico
-GET {{baseUrl}}/usuarios/{{tecnicoId}}/chamados?status=EM_ATENDIMENTO&page=0&size=10
-
-### Filtrar chamados pelo técnico atribuído
-GET {{baseUrl}}/chamados?tecnicoId={{tecnicoId}}&status=EM_ATENDIMENTO&page=0&size=10
-
-### Técnico registra andamento
+### Técnico registra interação
 POST {{baseUrl}}/chamados/{{chamadoId}}/interacoes
+Authorization: Bearer {{loginMarcos.response.body.token}}
 Content-Type: application/json
 
-{
-  "autorId": {{tecnicoId}},
-  "texto": "Estou verificando o ponto de acesso do laboratório."
-}
+{"texto": "Estou verificando o ponto de acesso do laboratório."}
 
-### Resolver chamado
+### Solicitante registra interação
+POST {{baseUrl}}/chamados/{{chamadoId}}/interacoes
+Authorization: Bearer {{loginAna.response.body.token}}
+Content-Type: application/json
+
+{"texto": "Obrigada! O problema começou hoje cedo."}
+
+### Técnico encerra com a solução
 PATCH {{baseUrl}}/chamados/{{chamadoId}}/resolver
+Authorization: Bearer {{loginMarcos.response.body.token}}
 Content-Type: application/json
 
-{
-  "tecnicoId": {{tecnicoId}},
-  "solucao": "Ponto de acesso reiniciado e conexão testada nos computadores."
-}
+{"solucao": "Ponto de acesso reiniciado e conexão testada nos computadores."}
 
-### Abrir outro chamado para testar o cancelamento (copie o ID para chamadoCancelarId)
-# A ausência de prioridade resulta em MEDIA.
+### Detalhe com histórico de interações
+GET {{baseUrl}}/chamados/{{chamadoId}}
+Authorization: Bearer {{loginAna.response.body.token}}
+
+### Abrir e cancelar outro chamado (só o próprio solicitante, enquanto ABERTO)
+# @name abrirParaCancelar
 POST {{baseUrl}}/chamados
+Authorization: Bearer {{loginAna.response.body.token}}
 Content-Type: application/json
 
-{
-  "titulo": "Projetor não liga",
-  "descricao": "O projetor não responde ao controle remoto.",
-  "local": "Sala 12",
-  "solicitanteId": {{solicitanteId}},
-  "categoriaId": 2
-}
+{"titulo": "Tomada sem energia", "descricao": "A tomada ao lado da mesa 3 não funciona.", "local": "Sala 12", "categoriaId": 3}
 
-### Técnico de outro setor não pode assumir (409, antes de cancelar)
-PATCH {{baseUrl}}/chamados/{{chamadoCancelarId}}/assumir
+###
+PATCH {{baseUrl}}/chamados/{{abrirParaCancelar.response.body.id}}/cancelar
+Authorization: Bearer {{loginAna.response.body.token}}
+
+########## 3. ACESSO NEGADO (para a demonstração) ##########
+
+### 401 — sem token
+GET {{baseUrl}}/chamados
+
+### 401 — token inválido
+GET {{baseUrl}}/chamados
+Authorization: Bearer token.invalido.123
+
+### 401 — senha errada
+POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
-{
-  "tecnicoId": 4
-}
+{"email": "ana.beatriz@escolar.ifrn.edu.br", "senha": "errada"}
 
-### Cancelar enquanto o chamado está ABERTO
-PATCH {{baseUrl}}/chamados/{{chamadoCancelarId}}/cancelar
+### 403 — técnica da MANUT tentando assumir chamado da COTIC
+# (abra um chamado novo com a Ana antes, senão o 409 de status aparece primeiro)
+PATCH {{baseUrl}}/chamados/{{abrirChamado.response.body.id}}/assumir
+Authorization: Bearer {{loginJuliana.response.body.token}}
+
+### 403 — Lucas tentando ver o chamado da Ana
+GET {{baseUrl}}/chamados/{{chamadoId}}
+Authorization: Bearer {{loginLucas.response.body.token}}
+
+### 403 — solicitante tentando criar setor (só ADMIN)
+POST {{baseUrl}}/setores
+Authorization: Bearer {{loginAna.response.body.token}}
 Content-Type: application/json
 
-{
-  "solicitanteId": {{solicitanteId}}
-}
+{"nome": "Biblioteca", "sigla": "BIB"}
 
-### Chamado encerrado não aceita interações (409)
-POST {{baseUrl}}/chamados/{{chamadoId}}/interacoes
+########## 4. ADMIN: CADASTROS ##########
+
+### Listar setores (qualquer usuário autenticado)
+GET {{baseUrl}}/setores?nome=tecnologia&page=0&size=10&sort=nome,asc
+Authorization: Bearer {{loginAna.response.body.token}}
+
+### Criar setor
+# @name criarSetor
+POST {{baseUrl}}/setores
+Authorization: Bearer {{loginAdmin.response.body.token}}
 Content-Type: application/json
 
-{
-  "autorId": {{solicitanteId}},
-  "texto": "Tentativa após o encerramento."
-}
+{"nome": "Biblioteca", "sigla": "BIB"}
 
-### Categoria com chamados não pode ser excluída (409)
-DELETE {{baseUrl}}/categorias/1
+### Atualizar setor
+PUT {{baseUrl}}/setores/{{criarSetor.response.body.id}}
+Authorization: Bearer {{loginAdmin.response.body.token}}
+Content-Type: application/json
 
-### Setor com chamados não pode ser excluído (409)
-DELETE {{baseUrl}}/setores/1
+{"nome": "Biblioteca do campus", "sigla": "BIB"}
 
-### Email duplicado (409)
+### Criar categoria
+# @name criarCategoria
+POST {{baseUrl}}/categorias
+Authorization: Bearer {{loginAdmin.response.body.token}}
+Content-Type: application/json
+
+{"nome": "Consulta ao acervo", "descricao": "Problemas no acesso ao catálogo.", "setorId": {{criarSetor.response.body.id}}}
+
+### Atualizar categoria
+PUT {{baseUrl}}/categorias/{{criarCategoria.response.body.id}}
+Authorization: Bearer {{loginAdmin.response.body.token}}
+Content-Type: application/json
+
+{"nome": "Acervo e catálogo", "descricao": "Problemas no acesso ao catálogo.", "setorId": {{criarSetor.response.body.id}}}
+
+### Categorias de um setor
+GET {{baseUrl}}/setores/1/categorias
+Authorization: Bearer {{loginAna.response.body.token}}
+
+### Cadastrar técnico vinculado a um setor
+# @name criarTecnico
 POST {{baseUrl}}/usuarios
+Authorization: Bearer {{loginAdmin.response.body.token}}
 Content-Type: application/json
 
 {
-  "nome": "Outro cadastro",
-  "email": "ana.beatriz@escolar.ifrn.edu.br",
-  "matricula": "2026999999",
-  "tipo": "SOLICITANTE"
+  "nome": "Rafael Souza",
+  "email": "rafael.souza@ifrn.edu.br",
+  "senha": "senha123",
+  "matricula": "1112223",
+  "tipo": "TECNICO",
+  "setorId": {{criarSetor.response.body.id}}
 }
 
-### Dados inválidos (400)
-POST {{baseUrl}}/usuarios
+### Editar técnico (atualização parcial: só o nome muda)
+PATCH {{baseUrl}}/usuarios/{{criarTecnico.response.body.id}}
+Authorization: Bearer {{loginAdmin.response.body.token}}
 Content-Type: application/json
 
-{
-  "nome": "",
-  "email": "email-sem-formato",
-  "matricula": "2026999999",
-  "tipo": "SOLICITANTE"
-}
+{"nome": "Rafael Souza Lima"}
 
-### Recurso inexistente (404)
-GET {{baseUrl}}/chamados/999999
+### Desativar técnico
+PATCH {{baseUrl}}/usuarios/{{criarTecnico.response.body.id}}/desativar
+Authorization: Bearer {{loginAdmin.response.body.token}}
+
+### Listar usuários
+GET {{baseUrl}}/usuarios?tipo=TECNICO&page=0&size=10
+Authorization: Bearer {{loginAdmin.response.body.token}}
+
+### Chamados de um usuário
+GET {{baseUrl}}/usuarios/1/chamados
+Authorization: Bearer {{loginAdmin.response.body.token}}
+
+### ADMIN lista todos os chamados com filtros
+GET {{baseUrl}}/chamados?status=RESOLVIDO&setorId=1&page=0&size=10&sort=dataAbertura,desc
+Authorization: Bearer {{loginAdmin.response.body.token}}
+
+### Excluir categoria sem chamados
+DELETE {{baseUrl}}/categorias/{{criarCategoria.response.body.id}}
+Authorization: Bearer {{loginAdmin.response.body.token}}
