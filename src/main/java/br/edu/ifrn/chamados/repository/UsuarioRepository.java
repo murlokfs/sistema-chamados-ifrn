@@ -8,6 +8,8 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
+import java.util.Optional;
+
 public interface UsuarioRepository extends JpaRepository<Usuario, Long> {
 
     @EntityGraph(attributePaths = "setor")
@@ -18,6 +20,12 @@ public interface UsuarioRepository extends JpaRepository<Usuario, Long> {
               and (:setorId is null or u.setor.id = :setorId)
             """)
     Page<Usuario> filtrar(String nome, TipoUsuario tipo, Long setorId, Pageable pageable);
+
+    // Usado pelo Spring Security no login e no filtro JWT. Já traz o setor para evitar consulta extra.
+    @EntityGraph(attributePaths = "setor")
+    Optional<Usuario> findByEmailIgnoreCase(String email);
+
+    boolean existsByEmailIgnoreCase(String email);
 
     boolean existsByEmailIgnoreCaseAndIdNot(String email, Long id);
 
