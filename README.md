@@ -4,9 +4,17 @@ API REST para registrar problemas de suporte no campus e acompanhar o atendiment
 
 Projeto da disciplina de Desenvolvimento de Sistemas Corporativos, do curso de Análise e Desenvolvimento de Sistemas do IFRN, Campus Pau dos Ferros.
 
+## Versão 2
+
+A versão 2 mantém tudo da primeira entrega e acrescenta:
+
+- **DTOs com MapStruct**: nenhum controller recebe ou devolve entidade JPA. Cada recurso tem DTOs de entrada e saída (records) e um mapper MapStruct (`@Mapper(componentModel = "spring")`) no pacote `mapper`. Os mappers usam conversão de listas, campos achatados (`categoria.nome → categoriaNome`), `@Mapping(target = ..., ignore = true)` para campos controlados pelo sistema e atualização parcial com `@MappingTarget` (`PUT/PATCH /usuarios/{id}`). A senha nunca aparece em uma resposta.
+- **Spring Security com JWT**: login devolve um token assinado (HMAC-SHA256) com o email no `subject`, o perfil na claim `perfil` e a data de expiração. Toda rota, exceto `/auth/login` e `/auth/registrar`, exige `Authorization: Bearer <token>`. A API é stateless, com CSRF desabilitado e um filtro (`JwtAuthenticationFilter`) que valida o token a cada requisição. Sem token ou com token inválido a resposta é `401`; autenticado sem permissão, `403`, ambos no JSON padronizado.
+- **Perfis**: `ADMIN`, `SOLICITANTE` e `TECNICO`, com regras por URL no `SecurityFilterChain`, `@PreAuthorize` nos métodos do `ChamadoController` e verificação do dono do recurso nos services, sempre a partir do usuário autenticado.
+
 ## Tecnologias
 
-Java 21, Spring Boot 4.0.9, Maven, Spring Web MVC, Spring Data JPA, Bean Validation, PostgreSQL 17 e Flyway. O Lombok é usado para os acessores das entidades e a injeção por construtor. Os testes usam JUnit, MockMvc e Testcontainers com PostgreSQL real.
+Java 21, Spring Boot 4.0.9, Maven, Spring Web MVC, Spring Data JPA, Bean Validation, Spring Security, JJWT 0.12, MapStruct 1.6, PostgreSQL 17 e Flyway. O Lombok é usado para os acessores das entidades e a injeção por construtor. Os testes usam JUnit, MockMvc e Testcontainers com PostgreSQL real.
 
 ## Executar com Docker
 
@@ -16,143 +24,112 @@ Com o Docker e o Docker Compose disponíveis, execute na raiz do projeto:
 docker compose up --build
 ```
 
-A API responde em `http://localhost:8080`. Na primeira execução, o Maven baixa as dependências e o Flyway cria o banco e insere os dados iniciais. Não precisa instalar Java ou PostgreSQL na máquina para essa opção. `docker compose up` também faz o build automaticamente quando a imagem ainda não existe.
+A API responde em `http://localhost:8080`. Na primeira execução, o Maven baixa as dependências, o Flyway cria o banco e insere os dados iniciais, e a aplicação cria o usuário ADMIN. Não precisa instalar Java ou PostgreSQL na máquina.
 
-Para conferir:
+Para conferir se subiu: `curl http://localhost:8080/actuator/health`.
 
-```sh
-curl http://localhost:8080/setores
-```
+Para encerrar, use `docker compose down`. Os dados ficam no volume `dados_postgres`. Para recomeçar do zero, use `docker compose down -v`.
 
-Para encerrar, use `docker compose down`. Os dados ficam no volume `dados_postgres` e continuam disponíveis na próxima execução.
+O Compose já fornece valores de desenvolvimento para todas as variáveis. Para alterá-los, copie `.env.example` para `.env`.
 
-O Compose já fornece os valores de desenvolvimento. Se quiser alterá-los, copie `.env.example` para `.env` e ajuste as variáveis antes da primeira execução. A configuração da aplicação recebe `DB_URL`, `DB_USERNAME` e `DB_PASSWORD` pelo ambiente. A senha local de exemplo fica no Compose, sem senha fixa no `application.properties`.
+| Variável | Uso |
+| --- | --- |
+| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Conexão com o PostgreSQL |
+| `JWT_SECRET` | Chave de assinatura do token (mínimo 32 caracteres) |
+| `JWT_EXPIRACAO_MINUTOS` | Validade do token (padrão 120) |
+| `ADMIN_EMAIL`, `ADMIN_SENHA` | Usuário ADMIN criado na inicialização |
 
-Se a porta 5432 estiver ocupada, altere `DB_PORT` no `.env`. A comunicação entre os containers continua usando a porta interna 5432.
+Nenhum segredo fica no `application.properties`: ele só referencia as variáveis.
 
 ## Executar pela IDE ou pelo Maven
 
-É necessário um **JDK 21**. Java 8 não compila este projeto. Configure `JAVA_HOME` para o JDK 21 e importe o `pom.xml` na IDE.
+É necessário um **JDK 21**. Suba apenas o banco com `docker compose up -d banco` e configure as variáveis antes de iniciar.
 
-Suba apenas o banco:
-
-```sh
-docker compose up -d banco
-```
-
-No PowerShell, configure as variáveis e inicie a aplicação:
+No PowerShell:
 
 ```powershell
 $env:DB_URL = "jdbc:postgresql://localhost:5432/chamados"
 $env:DB_USERNAME = "chamados"
 $env:DB_PASSWORD = "chamados_local"
+$env:JWT_SECRET = "troque-esta-chave-de-desenvolvimento-com-32-caracteres-ou-mais"
+$env:ADMIN_EMAIL = "admin@ifrn.edu.br"
+$env:ADMIN_SENHA = "admin123"
 .\mvnw.cmd spring-boot:run
 ```
 
-No Linux ou macOS:
+No Linux ou macOS, use `export` com os mesmos nomes e `sh mvnw spring-boot:run`.
 
-```sh
-export DB_URL=jdbc:postgresql://localhost:5432/chamados
-export DB_USERNAME=chamados
-export DB_PASSWORD=chamados_local
-sh mvnw spring-boot:run
+## Credenciais
+
+| Perfil | Email | Senha |
+| --- | --- | --- |
+| ADMIN (seed na inicialização) | `admin@ifrn.edu.br` | `admin123` |
+| SOLICITANTE (id 1) | `ana.beatriz@escolar.ifrn.edu.br` | `senha123` |
+| SOLICITANTE (id 2) | `lucas.ferreira@escolar.ifrn.edu.br` | `senha123` |
+| TECNICO da COTIC (id 3) | `marcos.silva@ifrn.edu.br` | `senha123` |
+| TECNICO da MANUT (id 4) | `juliana.costa@ifrn.edu.br` | `senha123` |
+
+O ADMIN é criado pela classe `CargaInicialAdmin` (um `CommandLineRunner`) com os valores de `ADMIN_EMAIL` e `ADMIN_SENHA`. Os demais usuários vêm da migration `V2__inserir_dados_iniciais.sql`, e a `V3__adicionar_autenticacao.sql` define a senha de demonstração (hash BCrypt). Setores: 1 COTIC, 2 MANUT. Categorias: 1 Rede e internet e 2 Computadores e projetores (COTIC); 3 Instalações elétricas e 4 Instalações hidráulicas (MANUT).
+
+## Fluxo de login e atendimento
+
+O arquivo [requisicoes.http](requisicoes.http) tem o fluxo completo (REST Client do VS Code ou cliente HTTP do IntelliJ): ele guarda o token de cada login e usa nas requisições seguintes.
+
+1. Login do solicitante:
+
+```http
+POST http://localhost:8080/auth/login
+Content-Type: application/json
+
+{"email": "ana.beatriz@escolar.ifrn.edu.br", "senha": "senha123"}
 ```
 
-O `.env` é lido pelo Docker Compose. Ao executar pela IDE, configure as variáveis na configuração de execução. Se tiver alterado o banco ou as credenciais, use os mesmos valores nos dois lugares. Para rodar localmente, encerre o container da API com `docker compose stop api` caso a porta 8080 já esteja ocupada.
+Resposta:
 
-## Dados iniciais
+```json
+{"token": "eyJhbGciOiJIUzI1NiJ9...", "tipo": "Bearer", "expiraEm": "2026-12-16T20:00:00Z", "perfil": "SOLICITANTE"}
+```
 
-Os registros são fictícios e estão na migration `V2__inserir_dados_iniciais.sql`.
-
-| Recurso | ID | Cadastro |
-| --- | --- | --- |
-| Setor | 1 | COTIC |
-| Setor | 2 | Manutenção e Infraestrutura (MANUT) |
-| Categoria | 1 | Rede e internet — COTIC |
-| Categoria | 2 | Computadores e projetores — COTIC |
-| Categoria | 3 | Instalações elétricas — MANUT |
-| Categoria | 4 | Instalações hidráulicas — MANUT |
-| Usuário | 1 | Ana Beatriz — solicitante |
-| Usuário | 2 | Lucas Ferreira — solicitante |
-| Usuário | 3 | Marcos Silva — técnico da COTIC |
-| Usuário | 4 | Juliana Costa — técnica da MANUT |
-
-## Experimentar a API
-
-O arquivo [requisicoes.http](requisicoes.http) tem todas as rotas do enunciado e alguns exemplos de erro. Pode ser usado no REST Client do VS Code ou no cliente HTTP do IntelliJ. Execute as requisições individualmente, seguindo os comentários.
-
-Para abrir um chamado:
+2. Abrir chamado com o token. O solicitante é o dono do token, não vai no corpo:
 
 ```http
 POST http://localhost:8080/chamados
+Authorization: Bearer eyJhbGciOiJIUzI1NiJ9...
 Content-Type: application/json
 
-{
-  "titulo": "Wi-Fi do laboratório sem conexão",
-  "descricao": "A rede aparece, mas os computadores não conseguem acessar a internet.",
-  "local": "Laboratório de Informática 2",
-  "solicitanteId": 1,
-  "categoriaId": 1,
-  "prioridade": "ALTA"
-}
+{"titulo": "Wi-Fi do laboratório sem conexão", "descricao": "Os computadores não acessam a internet.",
+ "local": "Laboratório 2", "categoriaId": 1, "prioridade": "ALTA"}
 ```
 
-A resposta é `201 Created`, com o chamado e um cabeçalho `Location`. Sem a prioridade, o sistema usa `MEDIA`. O status inicial é sempre `ABERTO` e a data de abertura é preenchida pelo sistema.
+3. Login do técnico (`marcos.silva@ifrn.edu.br`) e `PATCH /chamados/1/assumir` sem corpo.
+4. `POST /chamados/1/interacoes` com `{"texto": "..."}`, pelo solicitante ou pelo técnico atribuído.
+5. `PATCH /chamados/1/resolver` com `{"solucao": "..."}`, pelo técnico atribuído.
 
-Use o ID retornado para continuar:
+Casos de acesso negado para a demonstração: qualquer rota sem token → `401`; a técnica da MANUT (`juliana.costa@...`) tentando assumir o chamado da COTIC → `403`; o solicitante Lucas tentando ver o chamado da Ana → `403`.
 
-```http
-PATCH http://localhost:8080/chamados/1/assumir
-Content-Type: application/json
+## Rotas e perfis
 
-{"tecnicoId": 3}
-```
-
-```http
-POST http://localhost:8080/chamados/1/interacoes
-Content-Type: application/json
-
-{"autorId": 3, "texto": "Estou verificando o ponto de acesso do laboratório."}
-```
-
-```http
-PATCH http://localhost:8080/chamados/1/resolver
-Content-Type: application/json
-
-{"tecnicoId": 3, "solucao": "Ponto de acesso reiniciado e conexão testada nos computadores."}
-```
-
-O detalhe em `GET /chamados/1` inclui as interações em ordem cronológica. As listagens trazem os dados do chamado sem carregar o histórico inteiro.
-
-## Rotas
-
-| Método | Rota | Resultado |
-| --- | --- | --- |
-| POST | `/setores` | Cadastra setor — 201 |
-| GET | `/setores` | Lista setores — 200 |
-| GET | `/setores/{id}` | Consulta setor — 200 |
-| PUT | `/setores/{id}` | Atualiza setor — 200 |
-| DELETE | `/setores/{id}` | Exclui setor sem vínculos — 204 |
-| GET | `/setores/{id}/categorias` | Lista categorias do setor — 200 |
-| POST | `/categorias` | Cadastra categoria — 201 |
-| GET | `/categorias` | Lista categorias — 200 |
-| GET | `/categorias/{id}` | Consulta categoria — 200 |
-| PUT | `/categorias/{id}` | Atualiza categoria — 200 |
-| DELETE | `/categorias/{id}` | Exclui categoria sem chamados — 204 |
-| POST | `/usuarios` | Cadastra usuário — 201 |
-| GET | `/usuarios` | Lista usuários — 200 |
-| GET | `/usuarios/{id}` | Consulta usuário — 200 |
-| PUT | `/usuarios/{id}` | Atualiza usuário — 200 |
-| GET | `/usuarios/{id}/chamados` | Lista chamados abertos pelo solicitante ou atribuídos ao técnico — 200 |
-| POST | `/chamados` | Abre chamado — 201 |
-| GET | `/chamados` | Lista chamados — 200 |
-| GET | `/chamados/{id}` | Detalha chamado e interações — 200 |
-| PATCH | `/chamados/{id}/assumir` | Atribui o técnico — 200 |
-| PATCH | `/chamados/{id}/resolver` | Registra solução e encerra — 200 |
-| PATCH | `/chamados/{id}/cancelar` | Cancela um chamado aberto — 200 |
-| POST | `/chamados/{id}/interacoes` | Registra interação — 201 |
-
-O `PUT` recebe todos os campos do cadastro. Não há rota genérica de atualização ou exclusão de chamados: as mudanças passam pelas ações do ciclo de vida.
+| Método | Rota | Perfil | Resultado |
+| --- | --- | --- | --- |
+| POST | `/auth/registrar` | público | Cria um SOLICITANTE — 201 |
+| POST | `/auth/login` | público | Devolve o token JWT — 200 |
+| GET | `/auth/me` | autenticado | Dados do usuário logado — 200 |
+| GET | `/setores`, `/setores/{id}`, `/setores/{id}/categorias` | autenticado | Consulta — 200 |
+| POST, PUT, DELETE | `/setores`, `/setores/{id}` | ADMIN | CRUD — 201/200/204 |
+| GET | `/categorias`, `/categorias/{id}` | autenticado | Consulta — 200 |
+| POST, PUT, DELETE | `/categorias`, `/categorias/{id}` | ADMIN | CRUD — 201/200/204 |
+| POST | `/usuarios` | ADMIN | Cadastra usuário (técnico com `setorId`) — 201 |
+| GET | `/usuarios`, `/usuarios/{id}` | ADMIN | Consulta — 200 |
+| PUT, PATCH | `/usuarios/{id}` | ADMIN | Atualização parcial — 200 |
+| PATCH | `/usuarios/{id}/desativar`, `/usuarios/{id}/ativar` | ADMIN | Desativa ou reativa — 200 |
+| GET | `/usuarios/{id}/chamados` | ADMIN | Chamados do solicitante ou do técnico — 200 |
+| POST | `/chamados` | SOLICITANTE | Abre chamado — 201 |
+| GET | `/chamados` | autenticado | ADMIN: todos; SOLICITANTE: os próprios; TECNICO: os do seu setor — 200 |
+| GET | `/chamados/{id}` | autenticado | Mesmo critério da lista; fora dele, 403 — 200 |
+| PATCH | `/chamados/{id}/assumir` | TECNICO do setor | ABERTO → EM_ATENDIMENTO — 200 |
+| PATCH | `/chamados/{id}/resolver` | TECNICO atribuído | EM_ATENDIMENTO → RESOLVIDO — 200 |
+| PATCH | `/chamados/{id}/cancelar` | SOLICITANTE dono | ABERTO → CANCELADO — 200 |
+| POST | `/chamados/{id}/interacoes` | SOLICITANTE dono ou TECNICO atribuído | Registra interação — 201 |
 
 ## Paginação e filtros
 
@@ -183,7 +160,7 @@ O formato de página é o mesmo em todas as listas:
 }
 ```
 
-Os enums devem ser enviados em maiúsculas: tipos `SOLICITANTE` e `TECNICO`; prioridades `BAIXA`, `MEDIA` e `ALTA`; status `ABERTO`, `EM_ATENDIMENTO`, `RESOLVIDO` e `CANCELADO`.
+Os enums devem ser enviados em maiúsculas: tipos `ADMIN`, `SOLICITANTE` e `TECNICO`; prioridades `BAIXA`, `MEDIA` e `ALTA`; status `ABERTO`, `EM_ATENDIMENTO`, `RESOLVIDO` e `CANCELADO`.
 
 ## Regras do atendimento
 
@@ -197,17 +174,17 @@ Algumas decisões complementam o enunciado: técnicos precisam ter setor e solic
 
 As ações sobre um chamado usam bloqueio de linha dentro de uma transação. Assim, duas tentativas simultâneas de assumir não passam juntas, e uma interação não é registrada depois que outra requisição encerra o chamado.
 
-Não há autenticação, conforme o enunciado. O usuário da ação é indicado por `solicitanteId`, `tecnicoId` ou `autorId` no corpo. Esses IDs representam a ação, mas não comprovam a identidade de quem enviou a requisição.
+Na versão 2, o usuário de cada ação é o dono do token (`@AuthenticationPrincipal`). O corpo das requisições não aceita `solicitanteId`, `tecnicoId` ou `autorId`; um campo desconhecido é recusado com `400`.
 
 ## Erros
 
-Dados inválidos retornam `400`, recursos inexistentes retornam `404` e conflitos de negócio retornam `409`. Por exemplo, uma solução em branco é um dado inválido; um técnico de outro setor é um conflito de negócio. O `@RestControllerAdvice` mantém o mesmo formato:
+Dados inválidos retornam `400`, falta de autenticação `401`, falta de permissão `403`, recursos inexistentes `404` e conflitos de negócio `409`. Por exemplo, uma solução em branco é um dado inválido; um técnico de outro setor tentando assumir é acesso negado (`403`); assumir um chamado já em atendimento é um conflito de negócio (`409`). Os erros do Spring Security acontecem no filtro, antes do controller; a classe `RespostaErroSeguranca` os repassa ao `@RestControllerAdvice` para manter o mesmo formato. O `@RestControllerAdvice` mantém o mesmo formato:
 
 ```json
 {
   "timestamp": "2026-10-30T20:00:00Z",
-  "status": 409,
-  "mensagem": "O técnico deve pertencer ao setor responsável pela categoria.",
+  "status": 403,
+  "mensagem": "Você só pode assumir chamados do seu setor.",
   "caminho": "/chamados/1/assumir"
 }
 ```
@@ -220,14 +197,18 @@ src/main/java/br/edu/ifrn/chamados/
   service/      regras de negócio e transações
   repository/   consultas e persistência
   model/        entidades e enums
-  dto/          contratos de entrada e saída
+  dto/          contratos de entrada e saída (records)
+  mapper/       mappers MapStruct (implementação gerada na compilação)
+  security/     SecurityConfig, filtro JWT, TokenService, UserDetailsService
+  config/       carga inicial do ADMIN
   exception/    exceções e tratamento dos erros
 src/main/resources/db/migration/
   V1__criar_tabelas.sql
   V2__inserir_dados_iniciais.sql
+  V3__adicionar_autenticacao.sql
 ```
 
-Os controllers dependem dos services, e os services acessam os repositories. As entidades não são expostas diretamente no JSON, evitando ciclos nos relacionamentos e alterações de campos controlados pelo sistema.
+Os controllers dependem dos services, e os services acessam os repositories. As entidades não são expostas no JSON: os services convertem com os mappers, evitando ciclos nos relacionamentos, vazamento da senha e alterações de campos controlados pelo sistema. O código gerado pelo MapStruct fica em `target/generated-sources/annotations/br/edu/ifrn/chamados/mapper/` depois de `mvnw compile`.
 
 ## Migrations e validação do banco
 
@@ -245,4 +226,6 @@ Com JDK 21 e Docker em execução:
 
 No Linux/macOS, use `sh mvnw verify`. O Testcontainers sobe um PostgreSQL isolado em porta aleatória, aplica as migrations e remove o container ao terminar. Não precisa configurar credenciais de teste, nem usar o banco do Compose.
 
-Os testes verificam o ciclo completo, as transições recusadas, as permissões de interação, as exclusões protegidas, os filtros combinados, a paginação de todas as listas, a unicidade de email e sigla, a padronização dos erros e a disputa entre duas requisições para assumir o mesmo chamado. Cada teste reinicia apenas os dados do seu banco isolado.
+Sem Docker, aponte para um PostgreSQL existente com `TEST_DB_URL`, `TEST_DB_USERNAME` e `TEST_DB_PASSWORD`.
+
+Os testes verificam login, registro, 401 sem token ou com token inválido, 403 por perfil e por dono do recurso, usuário desativado, ausência da senha nas respostas, atualização parcial, o ciclo completo, as transições recusadas, as permissões de interação, as exclusões protegidas, os filtros combinados, a paginação de todas as listas, a unicidade de email e sigla, a padronização dos erros e a disputa entre duas requisições para assumir o mesmo chamado. Cada teste reinicia apenas os dados do seu banco isolado.

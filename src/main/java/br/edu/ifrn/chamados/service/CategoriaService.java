@@ -3,6 +3,7 @@ package br.edu.ifrn.chamados.service;
 import br.edu.ifrn.chamados.dto.*;
 import br.edu.ifrn.chamados.exception.RecursoNaoEncontradoException;
 import br.edu.ifrn.chamados.exception.RegraNegocioException;
+import br.edu.ifrn.chamados.mapper.CategoriaMapper;
 import br.edu.ifrn.chamados.model.Categoria;
 import br.edu.ifrn.chamados.model.Setor;
 import br.edu.ifrn.chamados.repository.CategoriaRepository;
@@ -22,11 +23,12 @@ public class CategoriaService {
     private final CategoriaRepository categoriaRepository;
     private final ChamadoRepository chamadoRepository;
     private final SetorService setorService;
+    private final CategoriaMapper categoriaMapper;
 
     public PaginaResponse<CategoriaResponse> listar(String nome, Long setorId, Pageable pageable) {
         pageable = Paginacao.validar(pageable, Set.of("id", "nome", "descricao", "setor.id", "setor.nome"));
         return PaginaResponse.de(categoriaRepository.filtrar(nome.strip(), setorId, pageable)
-                .map(CategoriaResponse::de));
+                .map(categoriaMapper::toResponse));
     }
 
     public PaginaResponse<CategoriaResponse> listarPorSetor(Long setorId, String nome, Pageable pageable) {
@@ -35,7 +37,7 @@ public class CategoriaService {
     }
 
     public CategoriaResponse buscar(Long id) {
-        return CategoriaResponse.de(buscarEntidade(id));
+        return categoriaMapper.toResponse(buscarEntidade(id));
     }
 
     public Categoria buscarEntidade(Long id) {
@@ -45,9 +47,10 @@ public class CategoriaService {
 
     @Transactional
     public CategoriaResponse criar(CategoriaRequest dados) {
-        Categoria categoria = new Categoria();
-        preencher(categoria, dados, setorService.buscarEntidade(dados.setorId()));
-        return CategoriaResponse.de(categoriaRepository.save(categoria));
+        Setor setor = setorService.buscarEntidade(dados.setorId());
+        Categoria categoria = categoriaMapper.toEntity(dados);
+        categoria.setSetor(setor);
+        return categoriaMapper.toResponse(categoriaRepository.save(categoria));
     }
 
     @Transactional
@@ -57,8 +60,9 @@ public class CategoriaService {
         if (!categoria.getSetor().getId().equals(setor.getId()) && chamadoRepository.existsByCategoriaId(id)) {
             throw new RegraNegocioException("Uma categoria com chamados não pode mudar de setor.");
         }
-        preencher(categoria, dados, setor);
-        return CategoriaResponse.de(categoriaRepository.save(categoria));
+        categoriaMapper.atualizar(dados, categoria);
+        categoria.setSetor(setor);
+        return categoriaMapper.toResponse(categoriaRepository.save(categoria));
     }
 
     @Transactional
@@ -68,11 +72,5 @@ public class CategoriaService {
             throw new RegraNegocioException("Não é possível excluir uma categoria com chamados vinculados.");
         }
         categoriaRepository.delete(categoria);
-    }
-
-    private void preencher(Categoria categoria, CategoriaRequest dados, Setor setor) {
-        categoria.setNome(dados.nome().strip());
-        categoria.setDescricao(dados.descricao().strip());
-        categoria.setSetor(setor);
     }
 }

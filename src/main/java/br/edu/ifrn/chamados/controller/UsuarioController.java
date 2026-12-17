@@ -3,16 +3,19 @@ package br.edu.ifrn.chamados.controller;
 import br.edu.ifrn.chamados.dto.*;
 import br.edu.ifrn.chamados.model.StatusChamado;
 import br.edu.ifrn.chamados.model.TipoUsuario;
+import br.edu.ifrn.chamados.model.Usuario;
 import br.edu.ifrn.chamados.service.ChamadoService;
 import br.edu.ifrn.chamados.service.UsuarioService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.net.URI;
 
+// Todas as rotas daqui exigem ADMIN (regra por URL no SecurityConfig).
 @RestController
 @RequestMapping("/usuarios")
 @RequiredArgsConstructor
@@ -39,9 +42,20 @@ public class UsuarioController {
         return usuarioService.buscar(id);
     }
 
-    @PutMapping("/{id}")
-    public UsuarioResponse atualizar(@PathVariable Long id, @Valid @RequestBody UsuarioRequest dados) {
+    // PUT e PATCH fazem a mesma atualização parcial (campos nulos são mantidos).
+    @RequestMapping(value = "/{id}", method = {RequestMethod.PUT, RequestMethod.PATCH})
+    public UsuarioResponse atualizar(@PathVariable Long id, @Valid @RequestBody UsuarioAtualizacaoRequest dados) {
         return usuarioService.atualizar(id, dados);
+    }
+
+    @PatchMapping("/{id}/desativar")
+    public UsuarioResponse desativar(@PathVariable Long id, @AuthenticationPrincipal Usuario logado) {
+        return usuarioService.alterarAtivo(id, false, logado);
+    }
+
+    @PatchMapping("/{id}/ativar")
+    public UsuarioResponse ativar(@PathVariable Long id, @AuthenticationPrincipal Usuario logado) {
+        return usuarioService.alterarAtivo(id, true, logado);
     }
 
     @GetMapping("/{id}/chamados")
